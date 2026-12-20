@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>A.R.C.S. Digital Twin — Live Preview</title>
+<meta name="claude:search" content="Interactive mission-control dashboard for a simulated autonomous plastic-pyrolysis refinery digital twin. Shows live sensor telemetry, a real-time chart, mass balance, Modbus registers and an event log, with buttons to inject a PVC/HCl spike, toggle an algae/CaCO3 shunt and mint a QR batch certificate. Dark theme; all data is simulated in the browser." />
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<style>
+  :root { box-sizing: border-box; padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); }
+  html { scroll-padding-top: env(safe-area-inset-top, 0px); }
+  body { background-color: #090d16; color: #e2e8f0; font-family: 'Inter', system-ui, sans-serif; }
+  .glass-card { background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(51, 65, 85, 0.7); }
+  .glow-cyan { box-shadow: 0 0 20px rgba(6, 182, 212, 0.15); }
+  .glow-red { box-shadow: 0 0 25px rgba(239, 68, 68, 0.4); border-color: #ef4444 !important; }
+</style>
+</head>
+<body class="min-h-screen p-4 md:p-6">
+
+<header class="max-w-7xl mx-auto flex flex-col md:flex-row justify-between items-start md:items-center gap-4 pb-6 border-b border-slate-800">
+  <div>
+    <div class="flex items-center gap-3 flex-wrap">
+      <span class="px-2.5 py-1 text-xs font-bold tracking-wider uppercase rounded bg-cyan-500/20 text-cyan-400 border border-cyan-500/40">ARCS EDGE-1 LIVE · SIMULATED</span>
+      <span id="batch-id" class="text-xs font-mono text-slate-400"></span>
+    </div>
+    <h1 class="text-2xl md:text-3xl font-bold tracking-tight text-white mt-1">A.R.C.S. <span class="text-cyan-400 font-light">Autonomous Refinery &amp; Carbon-Capture OS</span></h1>
+  </div>
+  <div class="flex flex-wrap items-center gap-3">
+    <div id="status-badge" class="px-4 py-2 rounded-lg font-mono text-xs font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/40">● AUTONOMOUS OPTIMAL</div>
+    <button onclick="injectPVCSpike()" class="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs uppercase tracking-wider transition cursor-pointer">⚡ Inject PVC / HCl Spike</button>
+    <button onclick="toggleCO2Shunt()" class="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-cyan-500/40 font-semibold text-xs uppercase tracking-wider transition cursor-pointer">🌿 Toggle Algae / CaCO3 Shunt</button>
+    <button onclick="openCertificateModal()" class="px-4 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs uppercase tracking-wider transition cursor-pointer">📜 Mint QR Certificate</button>
+  </div>
+</header>
+
+<main class="max-w-7xl mx-auto mt-6 space-y-6">
+  <div class="grid grid-cols-2 md:grid-cols-5 gap-4">
+    <div class="glass-card rounded-xl p-4 glow-cyan"><p class="text-xs text-slate-400 uppercase font-semibold">Pyrolysis Core</p><p id="val-temp" class="text-2xl font-mono font-bold text-amber-400 mt-1">500.0 °C</p><p class="text-xs text-slate-500 mt-1">Target: 500°C ± 3°C</p></div>
+    <div id="hcl-card" class="glass-card rounded-xl p-4 transition-all"><p class="text-xs text-slate-400 uppercase font-semibold">Inline HCl Gas</p><p id="val-hcl" class="text-2xl font-mono font-bold text-emerald-400 mt-1">0.0120 %</p><p class="text-xs text-slate-500 mt-1">Cutoff Limit: 0.0500%</p></div>
+    <div class="glass-card rounded-xl p-4"><p class="text-xs text-slate-400 uppercase font-semibold">Edge Latency (sim.)</p><p id="val-latency" class="text-2xl font-mono font-bold text-cyan-400 mt-1">0.85 ms</p><p class="text-xs text-slate-500 mt-1">Target: sub-2ms PLC loop</p></div>
+    <div class="glass-card rounded-xl p-4"><p class="text-xs text-slate-400 uppercase font-semibold">Algae Optical Ratio</p><p id="val-od" class="text-2xl font-mono font-bold text-emerald-400 mt-1">1.42 OD</p><p class="text-xs text-slate-500 mt-1">680nm / 720nm Dual-Beam</p></div>
+    <div class="glass-card rounded-xl p-4"><p class="text-xs text-slate-400 uppercase font-semibold">Reactor Pressure</p><p id="val-pressure" class="text-2xl font-mono font-bold text-slate-200 mt-1">1.15 bar</p><p class="text-xs text-slate-500 mt-1">Closed Vacuum-Seal</p></div>
+  </div>
+
+  <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+    <div class="glass-card rounded-xl p-5 lg:col-span-2">
+      <div class="flex justify-between items-center mb-3"><h2 class="text-sm font-bold uppercase tracking-wider text-slate-300">Real-Time HCl Shield &amp; Thermal Telemetry</h2><span class="text-xs font-mono text-cyan-400">500ms STREAM</span></div>
+      <div class="h-64"><canvas id="telemetryChart"></canvas></div>
+    </div>
+    <div class="glass-card rounded-xl p-5 flex flex-col justify-between">
+      <div>
+        <h2 class="text-sm font-bold uppercase tracking-wider text-slate-300 mb-4">Cumulative Mass Balance</h2>
+        <div class="space-y-3 text-sm">
+          <div class="flex justify-between border-b border-slate-800 pb-2"><span class="text-slate-400">Mixed Plastic Feedstock In</span><span id="mb-feed" class="font-mono font-bold text-white">0.00 kg</span></div>
+          <div class="flex justify-between border-b border-slate-800 pb-2"><span class="text-amber-400">Refinery Pyrolysis Bio-Oil</span><span id="mb-oil" class="font-mono font-bold text-amber-400">0.00 kg</span></div>
+          <div class="flex justify-between border-b border-slate-800 pb-2"><span class="text-purple-400">Recovered 35% Aqueous HCl</span><span id="mb-hcl" class="font-mono font-bold text-purple-400">0.00 kg</span></div>
+          <div class="flex justify-between border-b border-slate-800 pb-2"><span class="text-emerald-400">Algae Protein Feed Cake</span><span id="mb-protein" class="font-mono font-bold text-emerald-400">0.00 kg</span></div>
+          <div class="flex justify-between border-b border-slate-800 pb-2"><span class="text-cyan-400">Algae Omega-3 Lipids</span><span id="mb-omega3" class="font-mono font-bold text-cyan-400">0.00 kg</span></div>
+          <div class="flex justify-between"><span class="text-slate-300">CaCO3 Mineralised Concrete</span><span id="mb-caco3" class="font-mono font-bold text-slate-200">0.00 kg</span></div>
+        </div>
+      </div>
+      <p class="text-[11px] text-slate-500 mt-4">Mass-balance ledger cryptographically hashed at edge.</p>
+    </div>
+  </div>
+
+  <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+    <div class="glass-card rounded-xl p-5"><h2 class="text-sm font-bold uppercase tracking-wider text-slate-300 mb-3">Edge PLC Modbus Registers</h2><div id="modbus-list" class="space-y-2 font-mono text-xs"></div></div>
+    <div class="glass-card rounded-xl p-5 lg:col-span-2"><h2 class="text-sm font-bold uppercase tracking-wider text-slate-300 mb-3">Auditable Millisecond Edge Decision Log</h2><div id="event-log" class="space-y-2 max-h-48 overflow-y-auto font-mono text-xs pr-2"></div></div>
+  </div>
+  <p class="text-[11px] text-slate-500 text-center pb-4">Preview build: the refinery is simulated in your browser. The full version streams the same data from a FastAPI server over WebSocket.</p>
+</main>
+
+<div id="cert-modal" class="fixed inset-0 bg-black/80 hidden items-center justify-center p-4 z-50">
+  <div class="bg-slate-900 border border-cyan-500/50 rounded-2xl max-w-lg w-full p-6 space-y-4">
+    <div class="flex justify-between items-center border-b border-slate-800 pb-3">
+      <div><span class="text-xs font-bold uppercase tracking-wider text-cyan-400">ARCS-VERIFIED TELEMETRY LEDGER</span><h3 class="text-lg font-bold text-white">Batch Purity &amp; EPR Compliance Certificate</h3></div>
+      <button onclick="closeCertificateModal()" class="text-slate-400 hover:text-white text-xl font-bold">&times;</button>
+    </div>
+    <div class="flex flex-col sm:flex-row items-center gap-5 bg-slate-950 p-4 rounded-xl border border-slate-800">
+      <div id="qrcode" class="bg-white p-2 rounded-lg"></div>
+      <div class="text-xs font-mono space-y-1.5 text-slate-300 break-all">
+        <p><span class="text-slate-500">BATCH ID:</span> <span id="cert-batch" class="text-white font-bold"></span></p>
+        <p><span class="text-slate-500">STATUS:</span> <span class="text-emerald-400 font-bold">LOW-CL &amp; AUDIT READY (SIMULATED)</span></p>
+        <p><span class="text-slate-500">PLASTIC PROCESSED:</span> <span id="cert-plastic"></span></p>
+        <p><span class="text-slate-500">BIO-OIL / OMEGA-3:</span> <span id="cert-outputs"></span></p>
+        <p><span class="text-slate-500">SHA-256:</span> <span id="cert-hash" class="text-cyan-400"></span></p>
+      </div>
+    </div>
+    <div class="flex justify-end"><button onclick="closeCertificateModal()" class="px-4 py-2 rounded-lg bg-cyan-500 text-slate-950 font-bold text-xs uppercase">Done</button></div>
+  </div>
+</div>
+
+<script>
+// ---------- In-browser simulation (port of server.py) ----------
+const rnd = (a, b) => a + Math.random() * (b - a);
+const r = (v, d) => Number(v.toFixed(d));
+const pad = n => String(n).padStart(2, '0');
+const stamp = () => { const d = new Date(); return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3, '0')}`; };
+const d0 = new Date();
+const twin = {
+  batch: `ARCS-MH-${d0.getFullYear()}${pad(d0.getMonth() + 1)}${pad(d0.getDate())}-001`,
+  feed: 0, oil: 0, hcl: 0, protein: 0, omega3: 0, caco3: 0,
+  temp: 500, pressure: 1.15, hclPct: 0.012, od: 1.42, latency: 0.85,
+  reg: { REG_4001_PYRO_HEATER: 1, REG_4002_HCL_SCRUBBER_REFLUX: 0, REG_4003_EMERGENCY_BYPASS_VALVE: 0, REG_4004_ALGAE_SPARGER_VALVE: 1, REG_4005_CACO3_MINERAL_SHUNT: 0 },
+  spike: false, countdown: 0, shunt: false, status: 'AUTONOMOUS_OPTIMAL', events: []
+};
+function logEvent(level, message, ms) {
+  twin.events.unshift({ timestamp: stamp(), level, message, response_ms: r(ms, 2) });
+  twin.events = twin.events.slice(0, 25);
+}
+logEvent('BOOT', 'ARCS Edge-1 initialized. Modbus & MQTT telemetry stream active (simulated).', 0.4);
+
+function step() {
+  const t0 = performance.now();
+  const p = r(rnd(0.48, 0.52), 3);
+  twin.feed = r(twin.feed + p, 2);
+  twin.temp = r(500 + rnd(-2.4, 2.4), 1);
+  twin.pressure = r(1.15 + rnd(-0.03, 0.03), 2);
+  twin.oil = r(twin.oil + p * 0.65, 2);
+  if (twin.spike) {
+    twin.hclPct = r(rnd(0.082, 0.145), 4);
+    twin.reg.REG_4002_HCL_SCRUBBER_REFLUX = 1;
+    twin.reg.REG_4003_EMERGENCY_BYPASS_VALVE = 1;
+    twin.status = 'EDGE_OVERRIDE_ACTIVE';
+    twin.hcl = r(twin.hcl + p * 0.32, 2);
+    twin.latency = r(Math.max(0.65, (performance.now() - t0) + rnd(0.4, 0.9)), 2);
+    if (twin.countdown === 8) logEvent('CRITICAL_OVERRIDE', `PVC/HCl surge (${twin.hclPct}%) detected! Edge PLC isolated stream & boosted 35% HCl scrubber.`, twin.latency);
+    if (--twin.countdown <= 0) {
+      twin.spike = false;
+      twin.reg.REG_4002_HCL_SCRUBBER_REFLUX = 0;
+      twin.reg.REG_4003_EMERGENCY_BYPASS_VALVE = 0;
+      twin.status = 'AUTONOMOUS_OPTIMAL';
+      logEvent('RESOLVED', 'HCl neutralized below 0.02%. Scrubber registers restored to nominal state.', 0.85);
+    }
+  } else {
+    twin.hclPct = r(rnd(0.009, 0.019), 4);
+    twin.hcl = r(twin.hcl + p * 0.12, 2);
+  }
+  if (twin.shunt) {
+    twin.od = r(0.78 + rnd(-0.02, 0.02), 2);
+    twin.caco3 = r(twin.caco3 + p * 0.42, 2);
+  } else {
+    twin.od = r(1.42 + rnd(-0.04, 0.04), 2);
+    twin.protein = r(twin.protein + p * 0.14, 2);
+    twin.omega3 = r(twin.omega3 + p * 0.04, 2);
+  }
+}
+function injectPVCSpike() { twin.spike = true; twin.countdown = 8; }
+function toggleCO2Shunt() {
+  twin.shunt = !twin.shunt;
+  twin.reg.REG_4004_ALGAE_SPARGER_VALVE = twin.shunt ? 0 : 1;
+  twin.reg.REG_4005_CACO3_MINERAL_SHUNT = twin.shunt ? 1 : 0;
+  if (twin.shunt) logEvent('SHUNT', 'Algae OD680/720 dropped below threshold. Excess CO2 shunted to Ca(OH)2 mineralisation.', 1.1);
+  else logEvent('NORMAL', 'Algae culture density optimal. Resuming primary CO2 bio-upcycling to Protein & Omega-3.', 0.9);
+}
+async function sha256Hex(s) {
+  try {
+    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
+    return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+  } catch (e) { return Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join(''); }
+}
+
+// ---------- Chart ----------
+const telemetryChart = new Chart(document.getElementById('telemetryChart').getContext('2d'), {
+  type: 'line',
+  data: { labels: [], datasets: [
+    { label: 'HCl Gas Concentration (%)', data: [], borderColor: '#10b981', backgroundColor: 'rgba(16,185,129,0.1)', yAxisID: 'y', tension: 0.3, fill: true },
+    { label: 'Reactor Core Temp (°C)', data: [], borderColor: '#f59e0b', yAxisID: 'y1', tension: 0.3 }
+  ] },
+  options: {
+    responsive: true, maintainAspectRatio: false, animation: false,
+    scales: {
+      x: { ticks: { color: '#64748b', maxTicksLimit: 6 }, grid: { color: '#1e293b' } },
+      y: { type: 'linear', position: 'left', min: 0, max: 0.18, ticks: { color: '#10b981' }, grid: { color: '#1e293b' } },
+      y1: { type: 'linear', position: 'right', min: 480, max: 520, ticks: { color: '#f59e0b' }, grid: { drawOnChartArea: false } }
+    },
+    plugins: { legend: { labels: { color: '#cbd5e1' } } }
+  }
+});
+
+// ---------- Render ----------
+const $ = id => document.getElementById(id);
+function render() {
+  $('batch-id').textContent = `BATCH: ${twin.batch}`;
+  $('val-temp').textContent = `${twin.temp.toFixed(1)} °C`;
+  $('val-hcl').textContent = `${twin.hclPct.toFixed(4)} %`;
+  $('val-latency').textContent = `${twin.latency.toFixed(2)} ms`;
+  $('val-od').textContent = `${twin.od.toFixed(2)} OD`;
+  $('val-pressure').textContent = `${twin.pressure.toFixed(2)} bar`;
+  const hit = twin.status === 'EDGE_OVERRIDE_ACTIVE';
+  $('hcl-card').classList.toggle('glow-red', hit);
+  $('val-hcl').className = `text-2xl font-mono font-bold ${hit ? 'text-red-400' : 'text-emerald-400'} mt-1`;
+  $('status-badge').className = hit
+    ? 'px-4 py-2 rounded-lg font-mono text-xs font-bold bg-red-500/20 text-red-400 border border-red-500 animate-pulse'
+    : 'px-4 py-2 rounded-lg font-mono text-xs font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/40';
+  $('status-badge').textContent = hit ? '⚠ EDGE OVERRIDE (<2ms VALVE CUTOFF)' : '● AUTONOMOUS OPTIMAL';
+  telemetryChart.data.datasets[0].borderColor = hit ? '#ef4444' : '#10b981';
+
+  $('mb-feed').textContent = `${twin.feed.toFixed(2)} kg`;
+  $('mb-oil').textContent = `${twin.oil.toFixed(2)} kg`;
+  $('mb-hcl').textContent = `${twin.hcl.toFixed(2)} kg`;
+  $('mb-protein').textContent = `${twin.protein.toFixed(2)} kg`;
+  $('mb-omega3').textContent = `${twin.omega3.toFixed(2)} kg`;
+  $('mb-caco3').textContent = `${twin.caco3.toFixed(2)} kg`;
+
+  $('modbus-list').innerHTML = Object.entries(twin.reg).map(([k, v]) => `
+    <div class="flex justify-between items-center bg-slate-950/70 px-3 py-2 rounded border border-slate-800">
+      <span class="text-slate-400">${k}</span>
+      <span class="px-2 py-0.5 rounded font-bold ${v === 1 ? 'bg-cyan-500/20 text-cyan-300' : 'bg-slate-800 text-slate-500'}">${v === 1 ? '1 [ACTIVE]' : '0 [IDLE]'}</span>
+    </div>`).join('');
+
+  $('event-log').innerHTML = twin.events.map(e => {
+    const c = e.level === 'CRITICAL_OVERRIDE' ? 'text-red-400' : (e.level === 'SHUNT' ? 'text-amber-400' : 'text-cyan-400');
+    return `<div class="bg-slate-950/70 px-3 py-2 rounded border border-slate-800/80 flex justify-between gap-2">
+      <div><span class="text-slate-500">[${e.timestamp}]</span> <span class="font-bold ${c}">[${e.level}]</span> <span class="text-slate-300">${e.message}</span></div>
+      <span class="text-emerald-400 shrink-0">${e.response_ms} ms</span></div>`;
+  }).join('');
+
+  const ch = telemetryChart.data;
+  ch.labels.push(new Date().toLocaleTimeString());
+  ch.datasets[0].data.push(twin.hclPct);
+  ch.datasets[1].data.push(twin.temp);
+  if (ch.labels.length > 25) { ch.labels.shift(); ch.datasets[0].data.shift(); ch.datasets[1].data.shift(); }
+  telemetryChart.update();
+}
+
+// ---------- Certificate ----------
+async function openCertificateModal() {
+  const payload = { batch_id: twin.batch, facility: 'ARCS-PILOT-MAHARASHTRA-01', timestamp_utc: new Date().toISOString(), plastic_in: twin.feed, oil: twin.oil, omega3: twin.omega3 };
+  const hash = await sha256Hex(JSON.stringify(payload));
+  $('cert-batch').textContent = twin.batch;
+  $('cert-plastic').textContent = `${twin.feed} kg`;
+  $('cert-outputs').textContent = `${twin.oil} kg Oil | ${twin.omega3} kg Omega-3`;
+  $('cert-hash').textContent = hash.slice(0, 28) + '...';
+  const q = $('qrcode'); q.innerHTML = '';
+  new QRCode(q, { text: `https://arcs-tech.io/verify/${hash.slice(0, 16)}`, width: 110, height: 110 });
+  $('cert-modal').classList.remove('hidden'); $('cert-modal').classList.add('flex');
+}
+function closeCertificateModal() { $('cert-modal').classList.add('hidden'); $('cert-modal').classList.remove('flex'); }
+
+setInterval(() => { step(); render(); }, 500);
+step(); render();
+</script>
+</body>
+</html>
